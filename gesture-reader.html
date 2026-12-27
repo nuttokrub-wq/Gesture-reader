@@ -96,14 +96,14 @@ function renderList(){
 function open(id){
  if(cur)cur.pos=$('reader').scrollTop,save(cur);
  cur=files.find(f=>f.id===id);if(!cur)return;
- $('title').textContent=cur.name;$('reader').textContent=cur.text;$('reader').scrollTop=cur.pos||0;renderList();
+ $('title').textContent=cur.name;renderList();showCur(cur.pos||0);
 }
-function close(){cur=null;$('title').textContent='ยังไม่ได้เลือกไฟล์';$('reader').textContent=''}
+function close(){cur=null;tok++;$('title').textContent='ยังไม่ได้เลือกไฟล์';$('reader').textContent=''}
 function step(d){if(!files.length)return;const i=cur?files.findIndex(f=>f.id===cur.id):-1;
  const j=Math.min(files.length-1,Math.max(0,i+d));if(files[j])open(files[j].id)}
 $('file').onchange=async e=>{
- for(const fl of e.target.files){let text;try{text=await readFile(fl)}catch(err){toast('อ่านไฟล์ '+fl.name+' ไม่ได้');continue}if(!text.trim()){toast(fl.name+': ไม่พบข้อความ (อาจเป็น PDF สแกน)');continue}
-  const f={id:Date.now()+Math.random(),name:fl.name,text,added:Date.now(),read:false,pos:0};
+ for(const fl of e.target.files){let text='',pdfData=null;try{if(/\.pdf$/i.test(fl.name)||fl.type==='application/pdf'){pdfData=await fl.arrayBuffer();await pdfjsLib.getDocument({data:pdfData.slice(0),isEvalSupported:false}).promise}else text=await fl.text()}catch(err){toast('อ่านไฟล์ '+fl.name+' ไม่ได้');continue}if(!pdfData&&!text.trim()){toast(fl.name+': ไฟล์ว่าง');continue}
+  const f={id:Date.now()+Math.random(),name:fl.name,kind:pdfData?'pdf':'text',text,data:pdfData,added:Date.now(),read:false,pos:0};
   files.push(f);await save(f)}
  e.target.value='';renderList();if(!cur&&files.length)open(files[0].id)};
 $('mark').onclick=async()=>{if(!cur)return;cur.read=true;await save(cur);renderList();toast('ทำเครื่องหมายอ่านแล้ว')};
@@ -162,10 +162,35 @@ async function readFile(fl){
 let fs=19;try{fs=+localStorage.getItem('fs')||19}catch(e){}
 const R=$('reader');R.style.fontSize=fs+'px';
 function setFs(d){fs=Math.min(36,Math.max(14,fs+d));R.style.fontSize=fs+'px';try{localStorage.setItem('fs',fs)}catch(e){}}
-$('fm').onclick=()=>setFs(-2);$('fp').onclick=()=>setFs(2);
+function adj(d){if(cur&&cur.kind==='pdf'){zoom=Math.min(250,Math.max(60,zoom+d*10));renderPdf(R.scrollTop/(R.scrollHeight||1))}else setFs(d)}
+$('fm').onclick=()=>adj(-2);$('fp').onclick=()=>adj(2);
+document.addEventListener('visibilitychange',()=>{if(cur&&document.hidden){cur.pos=R.scrollTop;save(cur)}});
 R.addEventListener('scroll',()=>{const m=R.scrollHeight-R.clientHeight;$('pct').textContent=(m>0?Math.round(R.scrollTop/m*100):0)+'%'});
 let at=null;$('auto').onclick=()=>{if(at){clearInterval(at);at=null;$('auto').textContent='▶ เลื่อนอัตโนมัติ';return}
  $('auto').textContent='⏸ หยุด';at=setInterval(()=>{R.scrollTop+=+$('asp').value},30)};
+let zoom=100,tok=0,io=null;
+function showCur(pos){
+ if(cur.kind==='pdf'){R.style.whiteSpace='normal';renderPdf(null,pos)}
+ else{R.style.whiteSpace='pre-wrap';R.textContent=cur.text;R.scrollTop=pos}}
+async function renderPdf(ratio,pos){
+ const my=++tok,f=cur;if(io)io.disconnect();
+ R.textContent='กำลังเปิด PDF…';
+ try{
+  const pdf=await pdfjsLib.getDocument({data:f.data.slice(0),isEvalSupported:false}).promise;
+  if(my!==tok)return;
+  const dpr=Math.min(2,devicePixelRatio||1),frag=document.createDocumentFragment();
+  for(let i=1;i<=pdf.numPages;i++){const pg=await pdf.getPage(i);if(my!==tok)return;
+   const v=pg.getViewport({scale:1}),c=document.createElement('canvas');
+   c.style.cssText='display:block;margin:0 auto 10px;width:'+zoom+'%;background:#fff;border-radius:4px;aspect-ratio:'+v.width+'/'+v.height;
+   c._pg=pg;c._w=v.width;frag.appendChild(c)}
+  R.textContent='';R.appendChild(frag);
+  R.scrollTop=ratio!=null?ratio*R.scrollHeight:pos;
+  io=new IntersectionObserver(es=>es.forEach(async e=>{if(!e.isIntersecting)return;const c=e.target;io.unobserve(c);
+   const vp=c._pg.getViewport({scale:c.clientWidth*dpr/c._w});c.width=vp.width;c.height=vp.height;
+   try{await c._pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise}catch(_){}}),{root:R,rootMargin:'800px 0px'});
+  R.querySelectorAll('canvas').forEach(c=>io.observe(c));
+ }catch(e){R.textContent='เปิด PDF ไม่ได้'}
+}
 (async()=>{await openDB();await loadAll();renderList();if(mem)toast('จัดเก็บถาวรไม่ได้ ไฟล์จะหายเมื่อปิดหน้า')})();
 </script>
 </body>
