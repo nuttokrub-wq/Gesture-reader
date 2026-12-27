@@ -58,7 +58,7 @@ button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.d{color
     <label>ความไว <input id="sens" type="range" min="1" max="5" value="3"></label></div>
     <div id="toast"></div>
     <div id="hint">ท่าพื้นฐาน (โบกมือหน้ากล้อง ห่างราว 30–60 ซม.):<br>
-    ☝️ ชี้นิ้วขึ้น (กำนิ้วอื่นไว้) ค้างไว้ = เลื่อนขึ้นช้าๆ · 👇 ชี้นิ้วลงค้างไว้ = เลื่อนลงช้าๆ<br><label><input type="checkbox" id="inv"> สลับทิศ</label> · ความเร็วใช้แถบเลื่อนด้านบน<br>
+    ☝️ ชี้นิ้วขึ้น (กำนิ้วอื่นไว้) ค้างไว้ = เลื่อนขึ้นช้าๆ · 👇 ชี้นิ้วลงค้างไว้ = เลื่อนลงช้าๆ<br><label><input type="checkbox" id="inv"> สลับทิศ</label> · ความเร็วใช้แถบเลื่อนด้านบน<br>🔍 สองมือทำกรอบสี่เหลี่ยม (นิ้วโป้งชนนิ้วชี้อีกข้าง) ค้างไว้ = ซูมเข้า<br>🔎 ปลายนิ้วชี้สองมือชนกัน ไม่เป็นกรอบ ค้างไว้ = ซูมออก<br>🤏 จีบนิ้วโป้ง+ชี้ แล้วขยับมือ = ลากหน้าเอกสารตามมือ<br>
     ⬅️ ปัดซ้าย = ไฟล์ถัดไป · ➡️ ปัดขวา = ไฟล์ก่อนหน้า<br>
     (ภาพกล้องเป็นกระจก ปัดตามที่เห็นบนจอ)</div>
    </div>
@@ -141,7 +141,7 @@ function tick(){
  if(now<cool||hist.length<4)return;
  const s=+$('sens').value,th=0.36-0.05*s,f=hist[0],l=hist[hist.length-1],dx=l.x-f.x,dy=l.y-f.y;
  if(!mlOn&&Math.abs(dy)>th&&Math.abs(dy)>1.5*Math.abs(dx)){fire(dy<0?'down':'up')}
- else if(Math.abs(dx)>th*1.2&&Math.abs(dx)>1.5*Math.abs(dy)){fire(dx<0?'next':'prev')}
+ else if(scrollDir===0&&Math.abs(dx)>th*1.2&&Math.abs(dx)>1.5*Math.abs(dy)){fire(dx<0?'next':'prev')}
 }
 function fire(k){hist=[];cool=performance.now()+750;const r=$('reader');
  if(k==='down'){r.scrollBy({top:r.clientHeight*0.8,behavior:'smooth'});toast('⬆️ เลื่อนลง')}
@@ -191,29 +191,58 @@ async function renderPdf(ratio,pos){
   R.querySelectorAll('canvas').forEach(c=>io.observe(c));
  }catch(e){R.textContent='เปิด PDF ไม่ได้'}
 }
-let mlOn=false,scrollDir=0,cand=0,candN=0,lostN=0,lastT=-1,lastF=0,acc=0;
+let mlOn=false,scrollDir=0,cand=0,candN=0,lostN=0,lastT=-1,lastF=0,acc=0,pan=null,zDirty=false;
+const LBL={1:'☝️ เลื่อนขึ้น',2:'👇 เลื่อนลง',3:'🔍 ซูมเข้า',4:'🔎 ซูมออก',5:'🤏 ลากหน้า'};
 async function startML(){
- try{await window.loadHands();mlOn=true;lastF=performance.now();toast('พร้อมแล้ว ลองชี้นิ้วขึ้น/ลง');mlLoop()}
+ try{await window.loadHands();mlOn=true;lastF=performance.now();toast('พร้อมแล้ว ลองทำท่ามือ');mlLoop()}
  catch(e){mlOn=false;toast('โหลดโมเดลนิ้วไม่ได้ ใช้โหมดปัดมือแทน')}}
+const dist=(h,a,b,ar)=>Math.hypot((h[a].x-h[b].x)*ar,h[a].y-h[b].y);
+const palm=(h,ar)=>dist(h,0,9,ar)||0.1;
 function pointDirOf(h,ar){
- const d=(a,b)=>Math.hypot((h[a].x-h[b].x)*ar,h[a].y-h[b].y);
- if(!(d(8,0)>d(6,0)*1.15))return 0;
- const curled=[[12,10],[16,14],[20,18]].filter(([t,q])=>d(t,0)<d(q,0)*1.05).length;
+ if(!(dist(h,8,0,ar)>dist(h,6,0,ar)*1.15))return 0;
+ const curled=[[12,10],[16,14],[20,18]].filter(([t,q])=>dist(h,t,0,ar)<dist(h,q,0,ar)*1.05).length;
  if(curled<2)return 0;
  const dx=(h[8].x-h[5].x)*ar,dy=h[8].y-h[5].y;
  if(Math.abs(dy)<Math.abs(dx)*1.3)return 0;
  return dy<0?1:2}
+const isPinch=(h,ar)=>dist(h,4,8,ar)<palm(h,ar)*0.4;
+function zoomOf(A,B,ar){
+ const p=(palm(A,ar)+palm(B,ar))/2,d=(a,i,b,j)=>Math.hypot((a[i].x-b[j].x)*ar,a[i].y-b[j].y);
+ const cross=d(A,8,B,4)<p*0.7&&d(B,8,A,4)<p*0.7;
+ if(cross&&dist(A,4,8,ar)>p*0.7&&dist(B,4,8,ar)>p*0.7)return 3;
+ if(!cross&&d(A,8,B,8)<p*0.6)return 4;
+ return 0}
+function zoomStep(sd){
+ const k=sd/1000*(+$('asp').value*10),rt=R.scrollTop/(R.scrollHeight||1),rx=R.scrollLeft/(R.scrollWidth||1);
+ if(cur&&cur.kind==='pdf'){zoom=Math.min(300,Math.max(60,zoom+k));R.querySelectorAll('canvas').forEach(c=>c.style.width=zoom+'%')}
+ else{fs=Math.min(40,Math.max(12,fs+k*0.12));R.style.fontSize=fs+'px'}
+ R.scrollTop=rt*R.scrollHeight;R.scrollLeft=rx*R.scrollWidth;zDirty=true}
+function endZoom(){
+ if(!zDirty)return;zDirty=false;
+ if(cur&&cur.kind==='pdf'){const rt=R.scrollTop/(R.scrollHeight||1),rx=R.scrollLeft/(R.scrollWidth||1);
+  renderPdf(rt).then(()=>{R.scrollLeft=rx*R.scrollWidth})}
+ else{try{localStorage.setItem('fs',fs)}catch(e){}}}
 function mlLoop(){
  if(!stream||!mlOn)return;
  const v=$('v'),now=performance.now();
- if(v.readyState>=2&&v.currentTime!==lastT){lastT=v.currentTime;let dir=0;
-  try{const r=window.detectHand(v,now),h=r&&r.landmarks&&r.landmarks[0];if(h)dir=pointDirOf(h,v.videoWidth/v.videoHeight)}catch(e){}
+ if(v.readyState>=2&&v.currentTime!==lastT){lastT=v.currentTime;let dir=0,pt=null;
+  try{const r=window.detectHand(v,now),H=(r&&r.landmarks)||[],ar=v.videoWidth/v.videoHeight;
+   if(H.length===2)dir=zoomOf(H[0],H[1],ar);
+   if(!dir)for(const h of H){if(isPinch(h,ar)){dir=5;pt={x:1-(h[4].x+h[8].x)/2,y:(h[4].y+h[8].y)/2};break}}
+   if(!dir)for(const h of H){dir=pointDirOf(h,ar);if(dir)break}
+  }catch(e){}
   if(dir){lostN=0;if(dir===cand)candN++;else{cand=dir;candN=1}
-   if(candN>=3&&scrollDir!==dir){scrollDir=dir;toast(dir===1?'☝️ เลื่อนขึ้น':'👇 เลื่อนลง')}}
-  else{candN=0;cand=0;if(++lostN>=5&&scrollDir){scrollDir=0;toast('หยุด')}}}
+   if(candN>=3&&scrollDir!==dir){endZoom();scrollDir=dir;pan=null;cool=now+800;toast(LBL[dir])}}
+  else{candN=0;cand=0;if(++lostN>=5&&scrollDir){endZoom();scrollDir=0;pan=null;cool=now+800;toast('หยุด')}}
+  if(scrollDir===5&&dir===5&&pt){
+   if(pan){const sx=pan.x+(pt.x-pan.x)*0.6,sy=pan.y+(pt.y-pan.y)*0.6,dx=sx-pan.x,dy=sy-pan.y;
+    if(Math.abs(dx)>0.0015||Math.abs(dy)>0.0015){R.scrollLeft-=dx*R.clientWidth*2.2;R.scrollTop-=dy*R.clientHeight*2.2}
+    pan={x:sx,y:sy}}
+   else pan=pt}}
  const dt=Math.min(50,now-lastF);lastF=now;
- if(scrollDir){const sgn=(scrollDir===1?-1:1)*($('inv').checked?-1:1);
+ if(scrollDir===1||scrollDir===2){const sgn=(scrollDir===1?-1:1)*($('inv').checked?-1:1);
   acc+=sgn*(+$('asp').value*30)*dt/1000;const st=Math.trunc(acc);if(st){R.scrollTop+=st;acc-=st}}
+ else if(scrollDir===3||scrollDir===4)zoomStep((scrollDir===3?1:-1)*dt);
  requestAnimationFrame(mlLoop)}
 (async()=>{await openDB();await loadAll();renderList();if(mem)toast('จัดเก็บถาวรไม่ได้ ไฟล์จะหายเมื่อปิดหน้า')})();
 </script>
@@ -224,7 +253,7 @@ const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
  model='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 window.loadHands=()=>loading||(loading=(async()=>{
  const fs=await FilesetResolver.forVisionTasks(base);
- const mk=d=>HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:model,delegate:d},runningMode:'VIDEO',numHands:1});
+ const mk=d=>HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:model,delegate:d},runningMode:'VIDEO',numHands:2});
  try{lm=await mk('GPU')}catch(e){lm=await mk('CPU')}
  return lm})().catch(e=>{loading=null;throw e}));
 window.detectHand=(v,t)=>lm?lm.detectForVideo(v,t):null;
